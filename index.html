@@ -73,9 +73,11 @@
     .txt-credit{color:var(--credit);}
     .txt-debit{color:var(--debit);}
 
-    .sec-hdr{display:flex;justify-content:space-between;align-items:center;margin:6px 2px 10px;}
+    .sec-hdr{display:flex;justify-content:space-between;align-items:center;margin:6px 2px 10px;gap:8px;}
     .sec-title{font-size:14px;font-weight:800;}
+    .sec-actions{display:flex;align-items:center;gap:8px;}
     .sec-link{font-size:12px;font-weight:700;color:var(--brand);background:none;border:none;cursor:pointer;padding:4px;}
+    .mini-link{font-size:11px;font-weight:800;color:var(--brand);background:var(--brand-light);border:none;border-radius:7px;padding:2px 8px;cursor:pointer;}
 
     .cat-row{padding:9px 0;border-bottom:1px solid var(--border);cursor:pointer;}
     .cat-row:last-child{border-bottom:none;padding-bottom:2px;}
@@ -139,6 +141,9 @@
     .field input,.field select,.field textarea{width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--border);background:var(--surface-alt);font-size:14px;outline:none;}
     .field-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
     .toggle-row{display:flex;justify-content:space-between;align-items:center;padding:11px 12px;border-radius:12px;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:12px;font-size:13px;font-weight:600;}
+
+    .inline-cat-box{padding:12px;border-radius:14px;background:var(--surface-alt);border:1px dashed var(--brand);margin-bottom:12px;}
+    .inline-cat-row{display:flex;gap:8px;align-items:center;}
 
     .rule-box{padding:14px;border-radius:14px;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:14px;font-size:13px;line-height:1.55;}
     .rule-highlight{font-weight:800;color:var(--brand);}
@@ -218,14 +223,14 @@
 <div id="toast" class="toast hidden"></div>
 
 <script>
-const CATEGORIES = [
+const DEFAULT_CATEGORIES = [
   "Food & Dining", "Groceries", "Shopping", "Transport & Fuel",
   "Bills & Utilities", "Subscriptions", "Health & Medical",
   "Entertainment", "Travel", "EMI & Loans", "Card Bill",
   "Investments", "Income", "Other"
 ];
 
-const CAT_ICONS = {
+const DEFAULT_ICONS = {
   "Food & Dining": "🍽️", "Groceries": "🛒", "Shopping": "🛍️",
   "Transport & Fuel": "⛽", "Bills & Utilities": "⚡", "Subscriptions": "🔁",
   "Health & Medical": "💊", "Entertainment": "🎬", "Travel": "✈️",
@@ -233,6 +238,7 @@ const CAT_ICONS = {
   "Income": "💰", "Other": "📌"
 };
 
+const ICON_CHOICES = ["🏷️", "🎓", "🏦", "🏠", "👶", "🚗", "💼", "🎁", "🏋️", "🐾", "📱", "💡", "🛠️", "🎉"];
 const MODES = ["UPI", "Credit Card", "Debit Card", "Bank", "Wallet", "Cash"];
 const DEBIT_TYPES = ["Expense", "Card Bill", "Investment"];
 const CREDIT_TYPES = ["Income", "Refund"];
@@ -252,6 +258,7 @@ let modalDraft = {
   direction: "debit",
   originalMerchant: "",
   originalCategory: "",
+  originalTime: "",
   pendingSave: null
 };
 
@@ -289,6 +296,30 @@ function cur() { return (state.data && state.data.settings && state.data.setting
 function fmt(n) { return cur() + Math.round(Number(n) || 0).toLocaleString("en-IN"); }
 function esc(s) { return String(s || "").replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m])); }
 function barColor(pct) { return pct >= 100 ? "#ef4444" : pct >= 80 ? "#f59e0b" : "#10b981"; }
+
+// Dynamic Categories (Built-in + Custom saved in Google Sheets)
+function getAllCategories() {
+  const seen = new Set();
+  const list = [];
+  const add = (name) => {
+    const clean = String(name || "").trim();
+    if (!clean) return;
+    const k = norm(clean);
+    if (!seen.has(k)) { seen.add(k); list.push(clean); }
+  };
+  DEFAULT_CATEGORIES.forEach(c => { if (c !== "Other") add(c); });
+  ((state.data && state.data.customCategories) || []).forEach(c => add(c.name));
+  ((state.data && state.data.budgets) || []).forEach(b => add(b.category));
+  ((state.data && state.data.transactions) || []).forEach(t => add(t.category));
+  add("Other");
+  return list;
+}
+
+function getCatIcon(name) {
+  const custom = ((state.data && state.data.customCategories) || []).find(c => norm(c.name) === norm(name));
+  if (custom && custom.icon) return custom.icon;
+  return DEFAULT_ICONS[name] || "🏷️";
+}
 
 function init() {
   updateThemeIcon();
@@ -349,7 +380,7 @@ async function fetchData(action = "getData", silent = false) {
 
 function syncNow() { fetchData("syncNow", false); }
 
-async function postAction(payload, defaultMsg) {
+async function postAction(payload, defaultMsg, keepOpen = false) {
   setSyncing(true);
   try {
     const res = await fetch(state.url, {
@@ -361,7 +392,7 @@ async function postAction(payload, defaultMsg) {
     if (!json.ok) throw new Error(json.error || "Save failed");
     state.data = json;
     localStorage.setItem("fin_cache", JSON.stringify(json));
-    closeModal();
+    if (!keepOpen) closeModal();
     render();
     if (json.ruleSaved) {
       const extra = json.bulkUpdated > 0 ? `Updated ${json.bulkUpdated + 1} txns & saved for future!` : "Updated & saved rule for future!";
@@ -369,8 +400,10 @@ async function postAction(payload, defaultMsg) {
     } else if (defaultMsg) {
       toast(defaultMsg);
     }
+    return json;
   } catch (e) {
     toast("Error: " + e.message);
+    return null;
   } finally { setSyncing(false); }
 }
 
@@ -518,7 +551,7 @@ function renderOverview(txns) {
         return `
           <div class="cat-row" data-cat="${esc(cat)}" onclick="jumpToCategory(this.dataset.cat)">
             <div class="cat-top">
-              <span class="cat-name">${CAT_ICONS[cat] || "📌"} ${esc(cat)}</span>
+              <span class="cat-name">${getCatIcon(cat)} ${esc(cat)}</span>
               <span>
                 <span class="cat-amt txt-debit">-${fmt(amt)}</span>
                 ${cap > 0 ? `<span class="cat-sub"> / ${fmt(cap)}</span>` : ""}
@@ -541,7 +574,7 @@ function renderOverview(txns) {
 
 function jumpToCategory(cat) { state.filterCat = cat; state.filterMode = "All"; switchTab("transactions"); }
 
-// TAB 2: TRANSACTIONS (AXIO RED DEBITS & GREEN CREDITS)
+// TAB 2: TRANSACTIONS
 function renderTransactions(txns) {
   const q = state.search.toLowerCase();
   const filtered = txns.filter(t => {
@@ -599,7 +632,7 @@ function renderTransactions(txns) {
 function setFilter(f) { state.filterMode = f; render(); }
 
 function renderTxnRow(t) {
-  const ico = CAT_ICONS[t.category] || "📌";
+  const ico = getCatIcon(t.category);
   const cred = isCredit(t.type);
   const amtCls = `${cred ? "credit" : "debit"}${t.exclude ? " excluded" : ""}`;
   const sign = cred ? "+" : "-";
@@ -631,8 +664,7 @@ function formatDayHeader(dateStr) {
 function getUpcomingBills() {
   const cards = (state.data && state.data.cards) || [];
   const allTxns = (state.data && state.data.transactions) || [];
-  const today = new Date();
-  const todayDay = today.getDate();
+  const today = new Date(), todayDay = today.getDate();
 
   return cards.map(card => {
     let cycYear = today.getFullYear(), cycMonth = today.getMonth();
@@ -697,7 +729,7 @@ function renderCards() {
     </div>`;
 }
 
-// TAB 4: BUDGETS
+// TAB 4: BUDGETS (+ CUSTOM CATEGORIES)
 function renderBudgets(txns) {
   const catTotals = {};
   let netSpend = 0;
@@ -710,7 +742,8 @@ function renderBudgets(txns) {
 
   const overall = Number(state.data.settings.MonthlyBudget) || 50000;
   const oPct = overall > 0 ? Math.round((netSpend / overall) * 100) : 0;
-  const budgets = state.data.budgets || [];
+  const budgetMap = getBudgetMap();
+  const displayCats = getAllCategories().filter(c => !["Income", "Card Bill", "Investments"].includes(c));
 
   document.getElementById("tab-budgets").innerHTML = `
     <div class="card">
@@ -726,26 +759,30 @@ function renderBudgets(txns) {
     </div>
 
     <div class="sec-hdr">
-      <span class="sec-title">Category Limits</span>
-      <button class="sec-link" onclick="exportCSV()">⬇ Export CSV</button>
+      <span class="sec-title">Categories &amp; Limits</span>
+      <div class="sec-actions">
+        <button class="btn btn-primary btn-sm" onclick="openAddCategoryModal()">+ Category</button>
+        <button class="sec-link" onclick="exportCSV()">⬇ CSV</button>
+      </div>
     </div>
     <div class="card">
-      ${budgets.map(b => {
-        const spent = catTotals[b.category] || 0;
-        const pct = b.limit > 0 ? Math.round((spent / b.limit) * 100) : 0;
+      ${displayCats.map(cat => {
+        const spent = catTotals[cat] || 0;
+        const limit = budgetMap[cat] || 0;
+        const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
         return `
-          <div class="cat-row" data-cat="${esc(b.category)}" data-lim="${b.limit}" onclick="openBudgetModal(this.dataset.cat, Number(this.dataset.lim))">
+          <div class="cat-row" data-cat="${esc(cat)}" data-lim="${limit}" onclick="openBudgetModal(this.dataset.cat, Number(this.dataset.lim))">
             <div class="cat-top">
-              <span class="cat-name">${CAT_ICONS[b.category] || "📌"} ${esc(b.category)}</span>
-              <span><span class="cat-amt">${fmt(spent)}</span><span class="cat-sub"> / ${fmt(b.limit)}</span></span>
+              <span class="cat-name">${getCatIcon(cat)} ${esc(cat)}</span>
+              <span><span class="cat-amt">${fmt(spent)}</span><span class="cat-sub">${limit > 0 ? " / " + fmt(limit) : " • Tap to set cap"}</span></span>
             </div>
-            <div class="prog-track light"><div class="prog-fill" style="width:${Math.min(100, pct)}%;background:${barColor(pct)};"></div></div>
+            <div class="prog-track light"><div class="prog-fill" style="width:${Math.min(100, pct)}%;background:${limit > 0 ? barColor(pct) : 'var(--brand)'};"></div></div>
           </div>`;
       }).join("")}
     </div>`;
 }
 
-// MODAL: ADD / EDIT TRANSACTION (DEBIT + CREDIT SUPPORT + AXIO MERCHANT RULE)
+// MODAL: ADD / EDIT TRANSACTION (EDITABLE DATE + INLINE CUSTOM CATEGORY + AXIO RULE)
 function openTxnModal(id) {
   const existing = id ? (state.data.transactions || []).find(t => t.id === id) : null;
   const now = new Date();
@@ -758,7 +795,10 @@ function openTxnModal(id) {
   modalDraft.direction = isCredit(t.type) ? "credit" : "debit";
   modalDraft.originalMerchant = existing ? existing.merchant : "";
   modalDraft.originalCategory = existing ? existing.category : "";
+  modalDraft.originalTime = existing ? existing.time : "";
   modalDraft.pendingSave = null;
+
+  const cats = getAllCategories();
 
   showModal(`
     <div class="sheet-hdr">
@@ -783,18 +823,33 @@ function openTxnModal(id) {
     </div>
     <div class="field">
       <label id="tMerchLabel">${modalDraft.direction === 'credit' ? 'Source / Sender / Description' : 'Merchant / Description'}</label>
-      <input id="tMerch" type="text" value="${esc(t.merchant)}" placeholder="${modalDraft.direction === 'credit' ? 'e.g. Salary, Cash received, Friend repaid' : 'e.g. Swiggy, Petrol, Groceries'}" />
+      <input id="tMerch" type="text" value="${esc(t.merchant)}" placeholder="${modalDraft.direction === 'credit' ? 'e.g. Salary, Cash received, Friend repaid' : 'e.g. Swiggy, School Fees, Petrol'}" />
     </div>
     <div class="field-row">
       <div class="field">
-        <label>Category</label>
-        <select id="tCat">${CATEGORIES.map(x => `<option ${x === t.category ? "selected" : ""}>${x}</option>`).join("")}</select>
+        <label style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Category</span>
+          <button type="button" class="mini-link" onclick="toggleInlineCat()">+ New</button>
+        </label>
+        <select id="tCat">${cats.map(x => `<option value="${esc(x)}" ${x === t.category ? "selected" : ""}>${getCatIcon(x)} ${esc(x)}</option>`).join("")}</select>
       </div>
       <div class="field">
         <label>Payment Mode</label>
         <select id="tMode">${MODES.map(x => `<option ${x === t.mode ? "selected" : ""}>${x}</option>`).join("")}</select>
       </div>
     </div>
+
+    <div id="inlineCatBox" class="inline-cat-box hidden">
+      <div style="font-size:12px;font-weight:800;margin-bottom:8px;color:var(--brand);">Create New Category</div>
+      <div class="inline-cat-row">
+        <select id="inCatIcon" style="width:66px;padding:10px 6px;border-radius:10px;border:1px solid var(--border);background:var(--surface);">
+          ${ICON_CHOICES.map(ic => `<option value="${ic}">${ic}</option>`).join("")}
+        </select>
+        <input id="inCatName" type="text" placeholder="e.g. School Fees, EMI" style="flex:1;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface);" />
+        <button type="button" class="btn btn-primary btn-sm" style="padding:10px 14px;" onclick="saveInlineCategory()">Add</button>
+      </div>
+    </div>
+
     <div class="field-row">
       <div class="field">
         <label>Account / Card</label>
@@ -802,7 +857,7 @@ function openTxnModal(id) {
       </div>
       <div class="field">
         <label>Date</label>
-        <input id="tDate" type="date" value="${esc(t.date)}" ${existing ? "disabled" : ""} />
+        <input id="tDate" type="date" value="${esc(t.date)}" />
       </div>
     </div>
     <div class="field-row">
@@ -826,6 +881,29 @@ function openTxnModal(id) {
   `);
 }
 
+function toggleInlineCat() {
+  const box = document.getElementById("inlineCatBox");
+  box.classList.toggle("hidden");
+  if (!box.classList.contains("hidden")) {
+    setTimeout(() => document.getElementById("inCatName").focus(), 50);
+  }
+}
+
+async function saveInlineCategory() {
+  const name = document.getElementById("inCatName").value.trim();
+  const icon = document.getElementById("inCatIcon").value;
+  if (!name) { toast("Enter a category name"); return; }
+
+  const res = await postAction({ action: "addCategory", name, icon }, `Added category "${name}"`, true);
+  if (res) {
+    const sel = document.getElementById("tCat");
+    const cats = getAllCategories();
+    sel.innerHTML = cats.map(x => `<option value="${esc(x)}" ${norm(x) === norm(name) ? "selected" : ""}>${getCatIcon(x)} ${esc(x)}</option>`).join("");
+    document.getElementById("inCatName").value = "";
+    document.getElementById("inlineCatBox").classList.add("hidden");
+  }
+}
+
 function renderTypeOptions(dir, selected) {
   const list = dir === "credit" ? CREDIT_TYPES : DEBIT_TYPES;
   const pick = list.includes(selected) ? selected : list[0];
@@ -839,7 +917,7 @@ function setTxnDirection(dir) {
   const typeSel = document.getElementById("tType");
   typeSel.innerHTML = renderTypeOptions(dir, "");
   document.getElementById("tMerchLabel").textContent = dir === "credit" ? "Source / Sender / Description" : "Merchant / Description";
-  document.getElementById("tMerch").placeholder = dir === "credit" ? "e.g. Salary, Cash received, Friend repaid" : "e.g. Swiggy, Petrol, Groceries";
+  document.getElementById("tMerch").placeholder = dir === "credit" ? "e.g. Salary, Cash received, Friend repaid" : "e.g. Swiggy, School Fees, Petrol";
   const catSel = document.getElementById("tCat");
   if (dir === "credit") {
     catSel.value = "Income";
@@ -872,7 +950,7 @@ function handleTxnSave(id) {
   const transaction = {
     id,
     date: document.getElementById("tDate").value || new Date().toISOString().slice(0, 10),
-    time: new Date().toTimeString().slice(0, 5),
+    time: id ? (modalDraft.originalTime || "12:00") : new Date().toTimeString().slice(0, 5),
     amount,
     type: document.getElementById("tType").value,
     merchant: document.getElementById("tMerch").value.trim() || (modalDraft.direction === "credit" ? "Manual Credit" : "Manual Expense"),
@@ -884,13 +962,11 @@ function handleTxnSave(id) {
     exclude: document.getElementById("tExcl").checked
   };
 
-  // New transaction → save directly
   if (!id) {
     postAction({ action: "addTransaction", transaction }, modalDraft.direction === "credit" ? "Credit added!" : "Expense added!");
     return;
   }
 
-  // Existing transaction → if Merchant or Category changed, offer Axio-style Past & Future update!
   const merchantChanged = norm(transaction.merchant) !== norm(modalDraft.originalMerchant);
   const categoryChanged = transaction.category !== modalDraft.originalCategory;
 
@@ -908,11 +984,11 @@ function handleTxnSave(id) {
       </div>
       <div class="rule-box">
         <div>Merchant: <b>${esc(modalDraft.originalMerchant)}</b> → <span class="rule-highlight">${esc(transaction.merchant)}</span></div>
-        <div style="margin-top:4px;">Category: <span class="rule-highlight">${CAT_ICONS[transaction.category] || "📌"} ${esc(transaction.category)}</span></div>
+        <div style="margin-top:4px;">Category: <span class="rule-highlight">${getCatIcon(transaction.category)} ${esc(transaction.category)}</span></div>
         <div style="margin-top:10px;color:var(--muted);">
           ${otherMatches > 0
             ? `Found <b>${otherMatches}</b> other past transaction(s) with "${esc(modalDraft.originalMerchant)}".`
-            : `No other past transactions yet — choosing Yes will still remember this name &amp; category for all future emails.`}
+            : `No other past transactions yet — choosing Yes will remember this name &amp; category for all future emails.`}
         </div>
       </div>
       <button class="btn btn-primary" onclick="confirmMerchantRule(true)">Yes, Update All Past &amp; Future</button>
@@ -927,17 +1003,42 @@ function handleTxnSave(id) {
 function confirmMerchantRule(applyToAll) {
   if (!modalDraft.pendingSave) return;
   const { transaction, oldMerchant } = modalDraft.pendingSave;
-  postAction({
-    action: "updateTransaction",
-    transaction,
-    oldMerchant,
-    applyToAll
-  }, "Updated!");
+  postAction({ action: "updateTransaction", transaction, oldMerchant, applyToAll }, "Updated!");
 }
 
 function deleteTxn(id) {
   if (!confirm("Delete this transaction from your Google Sheet?")) return;
   postAction({ action: "deleteTransaction", id }, "Deleted");
+}
+
+// MODAL: ADD CUSTOM CATEGORY (FROM BUDGETS TAB)
+function openAddCategoryModal() {
+  showModal(`
+    <div class="sheet-hdr"><h3>Add Custom Category</h3><button class="icon-btn" onclick="closeModal()">✕</button></div>
+    <div class="field-row">
+      <div class="field">
+        <label>Category Name</label>
+        <input id="mCatName" type="text" placeholder="e.g. School Fees, EMI" />
+      </div>
+      <div class="field">
+        <label>Icon</label>
+        <select id="mCatIcon">${ICON_CHOICES.map(ic => `<option value="${ic}">${ic}</option>`).join("")}</select>
+      </div>
+    </div>
+    <div class="field">
+      <label>Monthly Budget Cap (${cur()}) — Optional</label>
+      <input id="mCatLimit" type="number" inputmode="numeric" placeholder="Leave blank or enter limit" />
+    </div>
+    <button class="btn btn-primary" onclick="saveNewCategoryModal()">Create Category</button>
+  `);
+}
+
+function saveNewCategoryModal() {
+  const name = document.getElementById("mCatName").value.trim();
+  const icon = document.getElementById("mCatIcon").value;
+  const limit = Number(document.getElementById("mCatLimit").value) || 0;
+  if (!name) { toast("Enter a category name"); return; }
+  postAction({ action: "addCategory", name, icon, limit }, `Category "${name}" added!`);
 }
 
 // MODAL: CARDS, BUDGETS & SETTINGS
